@@ -1,0 +1,16 @@
+{
+  "id": "sleep-guard",
+  "name": "Sleep Guard",
+  "description": "Keep the host awake during agent work and send Wake-on-LAN packets from this machine.",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "unofficial": false,
+  "externalServices": [],
+  "capabilities": [
+    "process:spawn",
+    "orchestration:read-activity",
+    "network:outbound",
+    "agent:instructions"
+  ],
+  "httpRoutes": []
+}

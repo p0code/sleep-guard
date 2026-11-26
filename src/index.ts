@@ -135,3 +135,5 @@ export const sleepGuardPlugin = definePlugin({
   actions: sleepGuardActions,
   start: startSleepGuard,
 });
+
+export default sleepGuardPlugin;

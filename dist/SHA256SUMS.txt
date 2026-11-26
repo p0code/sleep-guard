@@ -1,0 +1,3 @@
+fd03d75dbb241270f5beaf59bc0628da1c2fecb10199793be2f73083ec17a3a8  sleep-guard-0.1.0.tgz
+d7fd04d20c8bce634d29dd9a5a230c994b4d309a4679cbd85d0495b8d6754edf  plugin.mjs
+7470f4aa9bd0642068d7ba9e0f15ce31e63a8fc04afeaa01d0a7de2dafbec709  manifest.json
