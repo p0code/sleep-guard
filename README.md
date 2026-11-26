@@ -1,157 +1,70 @@
-# p0code plugin template
+# Sleep Guard for p0code
 
-A small, working plugin for [p0code](https://github.com/p0code/p0code) (the T3 Code fork) that you
-can copy to start your own. It is laid out exactly like the bundled plugins, so it mounts at
-`p0code/plugins/<name>` as a git submodule or a plain folder.
+Keep the machine running the p0code server awake while any listed thread is **working or waiting**, then release its assertion after an idle grace period (60 seconds by default). Includes an authenticated plugin action for sending Wake-on-LAN packets from that server. Public, MIT, plugin API v1.
 
-The example plugin ("Example", id `example`) shows the pieces most plugins need:
+## Wake-on-LAN cannot wake this same machine
 
-| Piece | Where | Notes |
-| --- | --- | --- |
-| `definePlugin` with a literal manifest | [`src/index.ts`](src/index.ts) | The shop reads it without running your code. |
-| A pure action with Schema codecs | `greet` in [`src/actions.ts`](src/actions.ts) | No host services. |
-| An action that uses a host service | `note` in [`src/index.ts`](src/index.ts) | `PluginContext.storage`, the per-plugin secret store. Needs no capability. |
-| An HTTP route | `POST /api/plugins/example/ping` | Needs `http:routes` and the path in `httpRoutes`. |
-| Agent instructions | `agentInstructions` | Needs `agent:instructions`. Returns the saved note, or `null` for nothing. |
-| A settings panel | [`web/ExamplePanel.tsx`](web/ExamplePanel.tsx) | Calls actions through the host's `pluginsInvoke` RPC. |
-| Tests | [`src/example.test.ts`](src/example.test.ts) | Actions, codecs, manifest declarations, and a full `definePlugin` start. |
+**A sleeping Mac cannot run this plugin to wake itself.** Install and enable Sleep Guard on another always-on machine on the same L2 network as the target: another linked computer, a Raspberry Pi, or a VPS with a tunnel that actually carries LAN broadcasts. An ordinary routed VPN alone usually does not forward broadcasts. Select that machine's environment before sending. Nothing here queues a wake action on a sleeping host.
 
-Like every bundled plugin it is **off until someone turns it on** in Settings → Plugins: the host
-starts a plugin only when `settings.plugins[id].enabled` is `true`, and the default is `{}`.
+Enable macOS **Wake for network access**. The target must be sleeping, not shut down, and usually connected by Ethernet or hardware with WoWLAN support. Network settings, hardware, lid state and OS policies may prevent wake. A successful UDP send means the local OS accepted packets, **not** that the Mac received them or woke. No wake confirmation or discovery is performed.
 
-## Make it yours
+## Platforms and assertion lifetime
 
-1. Use this repo as a template (or copy it) and rename: `EXAMPLE_PLUGIN_ID` and
-   `EXAMPLE_PING_ROUTE` in `src/actions.ts`, the manifest `name`/`description` in `src/index.ts`,
-   `examplePlugin`, `ExamplePanel`, and the package `name` in `package.json`.
-2. Declare only the capabilities you use. Delete `routes`/`httpRoutes` and `agentInstructions` if
-   you don't need them, and drop their capabilities with them.
-3. Keep `manifest` a literal inside `definePlugin({ ... })`: `id` may be a string constant from a
-   relative import, but `version`, `capabilities` and `externalServices` must be literals.
-4. List every outside host you send data to in `externalServices`, and set `unofficial: true` if
-   you talk to a service that didn't build or endorse your plugin.
+| Platform | Keep awake | Display | Power detection |
+| --- | --- | --- | --- |
+| macOS | `/usr/bin/caffeinate -ims -t 120` | Adds `d` only when requested | `pmset -g batt` |
+| Linux with systemd | `systemd-inhibit --what=idle:sleep --who=p0code --why='agent task running' sleep infinity` | Not supported; status explains | `/sys/class/power_supply` |
+| Other | No-op; explicit unsupported status | No | Unknown |
 
-## Workflow A: develop inside a p0code checkout
+One child per plugin instance; no duplicate live assertion children. Activity changes trigger reconciliation, and a one-second poll handles power changes, grace expiry, missed events and helper exits. macOS assertions expire after 120 seconds and are reacquired on the next poll while work or an existing idle grace is still eligible. This allows a polling-sized gap at renewal but bounds an orphan assertion after an abrupt server crash. Disable, unload, battery transition, and idle grace expiry terminate the child immediately. Linux releases its inhibitor on normal child termination; an ungraceful server kill can leave its helper behind (terminate that `systemd-inhibit` process manually). No privileged service or launch agent is installed. Sleep assertions cannot override forced sleep, shutdown, thermal protection or all lid-close policies.
 
-Plugins are compiled into the server; nothing is loaded from disk at runtime. So you mount yours
-into a p0code checkout and register it.
+Battery use is **off by default**. Unknown power sources also block acquisition, including Linux desktops that expose no power-supply information. Explicitly allow battery/unknown power on an always-on desktop if needed. Waiting for user input counts as active because the host activity API includes waiting threads. Mode filtering is not implemented. The optional display setting applies only on macOS.
+
+The panel shows keep-awake enabled, allow on battery, display, grace, active-thread count, assertion state/reason, last release, configured wake target and last-send result. Settings persist in plugin storage. Last release/send are session-local. The host's main plugin toggle unloads everything; the panel toggle disables only assertions, leaving wake/status usable.
+
+## Install / mount
+
+Use a p0code checkout with plugin API v1 and `agentActivity.activeThreadIds`. This repository is not yet listed in plugins-shop.
 
 ```sh
-git clone --recurse-submodules https://github.com/p0code/p0code.git
-cd p0code
-git submodule add https://github.com/you/your-plugin plugins/your-plugin   # or just copy the folder
+git submodule add https://github.com/p0code/sleep-guard plugins/sleep-guard
 ```
 
-`plugins/*` is already a pnpm workspace glob. Then wire it in three places:
+Add `"@p0code/sleep-guard": "workspace:*"` to dependencies in both `apps/server/package.json` and `apps/web/package.json`. In `apps/server/src/plugins/registry.ts`, import `sleepGuardPlugin` from `@p0code/sleep-guard` and append it to `bundledPlugins`.
 
-```jsonc
-// apps/server/package.json (and apps/web/package.json if you ship a panel)
-"dependencies": {
-  "@p0code/plugin-template": "workspace:*"
-}
-```
-
-```ts
-// apps/server/src/plugins/registry.ts
-import { examplePlugin } from "@p0code/plugin-template";
-export const bundledPlugins = [t3ConnectBridge, obsidianSharedMemory, tokscaleAutoPublish, examplePlugin];
-```
+Copy `web/SleepGuardPanel.tsx` to `apps/web/src/components/settings/`. In `PluginsSettings.tsx`, import `SLEEP_GUARD_PLUGIN_ID` from `@p0code/sleep-guard/actions`, import `{ SleepGuardDisclosure, SleepGuardPanel }` from `./SleepGuardPanel`, and add this entry inside `PLUGIN_PANELS`:
 
 ```tsx
-// Optional panel: copy web/ExamplePanel.tsx to apps/web/src/components/settings/, then in
-// apps/web/src/components/settings/PluginsSettings.tsx:
-import { EXAMPLE_PLUGIN_ID } from "@p0code/plugin-template/actions";
-import { ExampleDisclosure, ExamplePanel } from "./ExamplePanel";
-// ...inside PLUGIN_PANELS:
-[EXAMPLE_PLUGIN_ID]: { Disclosure: ExampleDisclosure, Panel: ExamplePanel },
+[SLEEP_GUARD_PLUGIN_ID]: { Disclosure: SleepGuardDisclosure, Panel: SleepGuardPanel },
 ```
 
-Install and check:
+Run `pnpm install`, rebuild p0code with its normal build command, and enable Sleep Guard in Settings → Plugins. `scripts/verify.sh` automates this wiring **only in a temporary checkout**, then runs plugin tests and plugin/server/web typechecks. It does not change your p0code checkout. Set `P0CODE_REPO`, `P0CODE_REF` or `KEEP=1` to select a source/ref or retain the temporary directory. `SKIP_WEB=1` skips web typechecking.
+
+## Actions
+
+Invoke through the host's authenticated plugin RPC with `pluginId: "sleep-guard"`, action and input. No HTTP route is exposed.
+
+- `status`, `{}`: current settings (including configured MAC/broadcast), assertion/reason/count/power, last release, last send success/failure and actual last target.
+- `configure`: full settings object: `{ enabled: true, allowOnBattery: false, graceSeconds: 60, keepDisplayAwake: false, macAddress: "aa:bb:cc:dd:ee:ff", broadcastAddress: "192.168.1.255" }`. Grace is an integer 0–3600 seconds. Saves the wake target without transmitting anything.
+- `wake`: `{ macAddress, broadcastAddress?, port?, count?, intervalMs? }`. Broadcast defaults to `255.255.255.255`, port to UDP 9, count to 3 and interval to 100 ms. Port is 1–65535, count 1–10, interval 0–5000 ms. Requires a literal IPv4 address and a six-octet MAC with colons or hyphens. Builds exactly 102 bytes: six `FF` bytes followed by sixteen copies of the six MAC bytes. Uses a bound UDP4 socket with broadcast enabled, closes it after each send, and bounds each send to three seconds. Failed attempts appear in status; no SecureOn password is supported. Explicit wake input overrides the saved target for that invocation.
+
+## Capabilities and security
+
+| Capability | Plain meaning |
+| --- | --- |
+| `process:spawn` | Runs fixed OS assertion/power helpers as the server user; no shell interpolation. |
+| `orchestration:read-activity` | Counts working/waiting threads; no prompt or transcript reads. |
+| `network:outbound` | Sends unencrypted UDP magic packets to user-selected IPv4 destinations. |
+| `agent:instructions` | Asks agents to check status before long runs and explains the remote wake constraint. |
+
+No `http:routes` capability is requested because all actions use the host's authenticated plugin RPC. No external web service is contacted. Plugins execute inside the server process with its user's rights; capabilities are not a process sandbox. See [SECURITY.md](SECURITY.md).
+
+An app-side per-turn hook is not needed for ordinary work/wait activity. It could acquire an assertion before an initial activity event, remove the one-second renewal/reconciliation gap, or distinguish individual tools/modes; those require additional app lifecycle guarantees. It cannot let a sleeping Mac execute code or wake itself.
+
+## Development
 
 ```sh
-pnpm install
-pnpm --filter @p0code/plugin-template run typecheck
-pnpm --filter @p0code/plugin-template run test
-pnpm exec vp run --filter t3 typecheck            # the server that imports it
-pnpm exec vp run --filter @t3tools/web typecheck  # if you added the panel
+scripts/verify.sh
 ```
 
-`scripts/verify.sh` does all of the above in a throwaway clone of p0code `main` and deletes it
-afterwards; CI ([`.github/workflows/verify.yml`](.github/workflows/verify.yml)) runs the same script
-on every push, PR and weekly.
-
-## Workflow B: list it in the plugin shop
-
-The Shop tab reads the catalog at [p0code/plugins-shop](https://github.com/p0code/plugins-shop).
-Your plugin stays in your repo; the catalog only pins it to a reviewed commit. Open a PR there that
-adds `plugins/<id>.json`, where `<id>` is your manifest's `id`:
-
-```json
-{
-  "$schema": "../schema/plugin.schema.json",
-  "id": "example",
-  "name": "Example",
-  "description": "One or two sentences shown in the Shop.",
-  "author": { "name": "you", "url": "https://github.com/you" },
-  "repository": "https://github.com/you/your-plugin",
-  "ref": "0123456789abcdef0123456789abcdef01234567",
-  "version": "0.1.0",
-  "capabilities": ["http:routes", "agent:instructions"],
-  "externalServices": [],
-  "license": "MIT",
-  "official": false
-}
-```
-
-- `ref` is a full commit SHA (preferred) or a tag; branches are refused. Updates are a PR that
-  bumps `ref` and `version`.
-- `id`, `version`, `capabilities` and `externalServices` must match your manifest at `ref`; the
-  shop's build reads them from the file your `package.json` `exports["."]` points to.
-- `official` is `true` only for repos owned by the `p0code` or `jsserve-org` orgs; the build
-  enforces it.
-- Optional: `path` (if `package.json` isn't at the repo root), `homepage`, `icon`, `screenshots`
-  (all `https://`).
-
-The shop's README and `schema/plugin.schema.json` are the source of truth for these fields.
-
-## Capabilities
-
-Declared in `manifest.capabilities` and shown to people before they turn the plugin on. "Enforced"
-means the host refuses the API to a plugin that did not declare it, as of p0code `main` in
-November 2026.
-
-| Capability | What enabling this lets the plugin do | Enforced by the host? |
-| --- | --- | --- |
-| `http:routes` | Answer the web endpoints listed in `httpRoutes`, **without a signed-in session**, while enabled. | The paths are: `definePlugin` refuses a route not in `httpRoutes`, and the server only mounts declared paths. |
-| `agent:instructions` | Add text to every agent turn while enabled. | Yes: `definePlugin` refuses to start, and the host skips the plugin, without it. |
-| `auth:issue-device-credentials` | Pair devices that stay signed in to this server until the plugin is disabled. | Yes: `deviceAccess` fails without it; the host revokes those sessions when the plugin turns off. |
-| `orchestration:read-activity` | See which agents are working or waiting, with thread and project titles. | Yes: `agentActivity` is empty or fails without it. |
-| `usage:read` | Read token and cost totals per day, provider and model (never prompts, paths or titles). | Yes: `usage.dailyTotals` fails without it. |
-| `data:backup` | Read a full copy of chats, attachments and settings, and propose restoring a backup. | **Not on p0code `main` yet** (branch `data-backup-host-api`); the shop schema accepts it, so a plugin can be listed ahead of the host API, but the app's manifest schema rejects it today. |
-| `network:outbound` | Connect to outside services and send data from the server. | No: a declaration only. Plugins run in the server process and can reach the network anyway. |
-| `process:spawn` | Run helper programs on the server, with its files and credentials. | No: a declaration only. It is a real shell-level process with your user's rights. |
-
-The plugin shop's schema accepts the app's full capability set, including `usage:read` and
-`data:backup`, and rejects unknown names. `data:backup` still needs the host API on p0code `main`
-before a plugin using it can start.
-
-## Security
-
-- **Capabilities are enforced by the host, not by you.** Some are hard gates and some are only
-  declarations (see the table). Plugins run inside the p0code server with your user's full rights,
-  so people should install only plugins whose code they trust, and you should declare honestly.
-- **`process:spawn` is a real process.** Anything you spawn can read and write what the server can.
-  Never build command lines from untrusted input.
-- **Routes are unauthenticated.** Anyone who can reach the server can call `httpRoutes` while the
-  plugin is on. Authenticate the caller yourself and never return private data by default.
-- **Never put secrets in the manifest** (or anywhere in the repo). The manifest is public and is
-  copied into the shop. Store tokens with `PluginContext.storage`, which is namespaced to your
-  plugin and kept in the server's secret store.
-- **The enable dialog shows host-controlled text, not yours.** The capability wording people see
-  before enabling comes from the host (p0code's own copy per capability, landing with the
-  `plugin-api-hardening` work), never from your manifest, so you can't soften it. Your
-  `Disclosure` component is extra context shown beside it, not a replacement.
-
-## License
-
-MIT. See [LICENSE](LICENSE). Contributions: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests use fake spawners, clocks and UDP transports, so they never hold real assertions or wake hardware. See [CONTRIBUTING.md](CONTRIBUTING.md). Based on [p0code/plugin-template](https://github.com/p0code/plugin-template). Implemented with OpenAI Codex. [MIT](LICENSE).

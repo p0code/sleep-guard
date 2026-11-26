@@ -1,36 +1,40 @@
 import * as Schema from "effect/Schema";
-
-// Rename these when you copy the template. The id is what people see in settings and what the
-// plugin shop lists; it must match /^[a-z0-9][a-z0-9-]{0,62}$/.
-export const EXAMPLE_PLUGIN_ID = "example";
-/** Must also appear in the manifest's `httpRoutes`; `definePlugin` refuses undeclared routes. */
-export const EXAMPLE_PING_ROUTE = "/api/plugins/example/ping";
-
-export const GreetInput = Schema.Struct({ name: Schema.String });
-export const GreetOutput = Schema.Struct({ message: Schema.String });
-export type GreetInput = typeof GreetInput.Type;
-export type GreetOutput = typeof GreetOutput.Type;
-
-/** Omit `text` to read the note, pass "" to clear it, anything else saves it. */
-export const NoteInput = Schema.Struct({
-  text: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2000))),
+export const SLEEP_GUARD_PLUGIN_ID = "sleep-guard";
+export const SettingsSchema = Schema.Struct({
+  enabled: Schema.Boolean,
+  allowOnBattery: Schema.Boolean,
+  graceSeconds: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3600 })),
+  keepDisplayAwake: Schema.Boolean,
+  macAddress: Schema.String,
+  broadcastAddress: Schema.String,
 });
-export const NoteOutput = Schema.Struct({ text: Schema.NullOr(Schema.String) });
-export type NoteInput = typeof NoteInput.Type;
-export type NoteOutput = typeof NoteOutput.Type;
-
-/**
- * The calls a settings panel can make through the host's plugin invoke RPC. `definePlugin`
- * decodes each input and encodes each output with these codecs, so handlers get typed values.
- */
-export const exampleActions = {
-  greet: { input: GreetInput, output: GreetOutput },
-  note: { input: NoteInput, output: NoteOutput },
+export const Status = Schema.Struct({
+  settings: SettingsSchema,
+  assertionHeld: Schema.Boolean,
+  activeThreads: Schema.Number,
+  power: Schema.String,
+  reason: Schema.String,
+  text: Schema.String,
+  lastRelease: Schema.NullOr(Schema.String),
+  lastWake: Schema.NullOr(
+    Schema.Struct({
+      succeeded: Schema.Boolean,
+      message: Schema.String,
+      at: Schema.String,
+      macAddress: Schema.String,
+      broadcastAddress: Schema.String,
+    }),
+  ),
+});
+export const WakeInput = Schema.Struct({
+  macAddress: Schema.String,
+  broadcastAddress: Schema.optionalKey(Schema.String),
+  port: Schema.optionalKey(Schema.Int),
+  count: Schema.optionalKey(Schema.Int),
+  intervalMs: Schema.optionalKey(Schema.Int),
+});
+export const sleepGuardActions = {
+  status: { input: Schema.Struct({}), output: Status },
+  configure: { input: SettingsSchema, output: Status },
+  wake: { input: WakeInput, output: Status },
 };
-export type ExampleAction = keyof typeof exampleActions;
-
-/** A pure action: no host services, easy to test. */
-export function greet(input: GreetInput): GreetOutput {
-  const name = input.name.trim();
-  return { message: `Hello, ${name.length > 0 ? name : "there"}!` };
-}

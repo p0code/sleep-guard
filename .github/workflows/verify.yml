@@ -1,6 +1,6 @@
 name: Verify
 
-# Mounts this template into a fresh p0code@main checkout and runs scripts/verify.sh:
+# Mounts Sleep Guard into a fresh p0code@main checkout and runs scripts/verify.sh:
 # install, plugin typecheck + tests, then the server and web typechecks that import it.
 on:
   push:

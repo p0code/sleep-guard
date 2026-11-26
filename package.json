@@ -1,10 +1,10 @@
 {
-  "name": "@p0code/plugin-template",
+  "name": "@p0code/sleep-guard",
   "version": "0.1.0",
-  "description": "A starting point for p0code plugins",
   "private": false,
+  "description": "Keep p0code awake during agent tasks and send Wake-on-LAN packets",
   "license": "MIT",
-  "repository": "https://github.com/p0code/plugin-template",
+  "repository": "https://github.com/p0code/sleep-guard",
   "type": "module",
   "exports": {
     ".": {
